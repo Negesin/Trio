@@ -1,0 +1,131 @@
+# Baut Trio als IPA fuer die Signierung mit einem kostenlosen Apple-Account.
+# Ablage im eigenen Trio-Fork: .github/workflows/trio-gratis-ipa.yml
+# Es werden keine Secrets und keine Apple-Zugangsdaten gebraucht.
+#
+# Am Trio-Quellcode wird nichts geaendert. Weggelassen wird nur, was mit einem
+# kostenlosen Account nicht geht oder fuer die Pumpensteuerung nicht noetig ist:
+# Apple-Watch-App, Live-Aktivitaet, NFC, Push, zeitkritische Mitteilungen, App Group.
+name: Trio IPA (kostenloser Account)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: IPA bauen
+    runs-on: xcode-27
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Xcode waehlen
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_27.0.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Quellcode laden
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Neutrale Kennung setzen
+        run: |
+          # Trio setzt diesen Wert in die Bundle-ID ein. Das Signierprogramm passt sie spaeter an.
+          printf 'DEVELOPER_TEAM = GRATISBLD1\n' > ConfigOverride.xcconfig
+          grep '^APP_VERSION' Config.xcconfig
+
+      - name: Trio bauen (ohne Apple-Signatur)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace Trio.xcworkspace \
+            -scheme Trio \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E 'error:|warning: unable|\*\* BUILD' || true
+          # Entscheidend ist das Ergebnis von xcodebuild, nicht das der Filter dahinter.
+          grep -q '\*\* BUILD SUCCEEDED \*\*' "$RUNNER_TEMP/build.log"
+
+      - name: App verschlanken und vorlaeufig signieren
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Trio.app"
+          test -d "$src"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          app="$RUNNER_TEMP/ipa/Payload/Trio.app"
+          ditto "$src" "$app"
+          rm -rf "$app/Watch" "$app/PlugIns"
+
+          ent="$RUNNER_TEMP/gratis.entitlements"
+          cat > "$ent" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.developer.healthkit</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+          plutil -lint "$ent"
+
+          # Erst die inneren Bestandteile, zuletzt die App selbst.
+          find "$app" -depth \( -name '*.framework' -o -name '*.dylib' -o -name '*.loopplugin' \) -print0 |
+            while IFS= read -r -d '' teil; do codesign --force --sign - --timestamp=none "$teil"; done
+          codesign --force --sign - --timestamp=none --entitlements "$ent" "$app"
+
+      - name: Pruefen und verpacken
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/ipa/Payload/Trio.app"
+          fehler=0
+          pruefe() { if eval "$2"; then echo "[OK]     $1"; else echo "::error::$1 - nicht erfuellt"; fehler=1; fi; }
+          rechte=$(codesign -d --entitlements - --xml "$app" 2>/dev/null)
+          export app rechte
+
+          pruefe 'Programm ist fuer das iPhone gebaut (arm64)' 'lipo -archs "$app/Trio" | grep -qw arm64'
+          pruefe 'Signatur ist in sich stimmig'                'codesign --verify --deep --strict "$app"'
+          pruefe 'Omnipod-Treiber ist enthalten'               'test -d "$app/Frameworks/OmnipodKit.framework"'
+          pruefe 'Pumpen-Simulator ist enthalten'              'test -d "$app/Frameworks/MockKit.framework"'
+          pruefe 'Watch-App und Erweiterungen sind entfernt'   'test ! -e "$app/Watch" && test ! -e "$app/PlugIns"'
+          pruefe 'HealthKit-Recht ist vorhanden'               'grep -q "com.apple.developer.healthkit" <<<"$rechte"'
+          pruefe 'NFC, Push und App Group sind entfernt'       '! grep -Eq "nfc|aps-environment|time-sensitive|application-groups" <<<"$rechte"'
+          test "$fehler" -eq 0
+
+          version=$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")
+          mkdir -p "$RUNNER_TEMP/fertig"
+          ipa="$RUNNER_TEMP/fertig/Trio-$version-gratis.ipa"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$ipa" Payload)
+          {
+            echo "## Trio $version ist fertig"
+            echo "Quellstand: \`$(git rev-parse HEAD)\`"
+            echo "SHA-256: \`$(shasum -a 256 "$ipa" | cut -d' ' -f1)\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: IPA bereitstellen
+        uses: actions/upload-artifact@v6
+        with:
+          name: Trio-gratis-IPA
+          path: ${{ runner.temp }}/fertig/*.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Protokoll bei Fehler bereitstellen
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Bauprotokoll
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+          retention-days: 7
