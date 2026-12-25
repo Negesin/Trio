@@ -1,0 +1,52 @@
+name: Trio Runner Diagnose
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/trio-runner-diagnose.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  control:
+    name: Linux Kontrolltest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Runner erreichbar
+        run: |
+          echo "GitHub Actions runner erreichbar"
+          uname -a
+
+  macos:
+    name: Xcode prüfen (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-latest, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Runner und Xcode inventarisieren
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## Runner: ${{ matrix.runner }}"
+            echo '### macOS'
+            sw_vers
+            uname -m
+            echo '### Standard-Xcode'
+            xcode-select -p
+            xcodebuild -version
+            echo '### Installierte Xcode-Versionen'
+            for app in /Applications/Xcode*.app; do
+              [[ -d "$app/Contents/Developer" ]] || continue
+              echo "$app"
+              DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+            done
+            echo '### Installierte SDKs'
+            xcodebuild -showsdks
+          } | tee -a "$GITHUB_STEP_SUMMARY"
