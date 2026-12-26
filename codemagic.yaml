@@ -26,3 +26,36 @@ workflows:
     artifacts:
       - trio-simulator-build.log
       - trio-simulator-tests.log
+
+  trio-stable-simulator:
+    name: Trio v1.1.0 Stable - Simulator Test
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: 27.0
+    scripts:
+      - name: Inspect Xcode and initialize submodules
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          git clone --branch v1.1.0 --depth 1 --recurse-submodules https://github.com/nightscout/Trio.git "$CM_BUILD_DIR/../trio-stable"
+          cd "$CM_BUILD_DIR/../trio-stable"
+          test "$(git rev-parse HEAD)" = "3491b2b12894cabc5701f9b036be00e25c685485"
+          git submodule status --recursive
+          xcrun simctl list devices available
+      - name: Resolve packages
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR/../trio-stable"
+          xcodebuild -resolvePackageDependencies -workspace Trio.xcworkspace -scheme "Trio Tests" -onlyUsePackageVersionsFromResolvedFile
+      - name: Build and test on simulator only
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR/../trio-stable"
+          DESTINATION="platform=iOS Simulator,name=iPhone 17,OS=27.0"
+          xcodebuild build-for-testing -workspace Trio.xcworkspace -scheme "Trio Tests" -destination "$DESTINATION" -onlyUsePackageVersionsFromResolvedFile -disableAutomaticPackageResolution -skipPackagePluginValidation -skipMacroValidation CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" 2>&1 | tee "$CM_BUILD_DIR/trio-stable-build.log"
+          xcodebuild test-without-building -workspace Trio.xcworkspace -scheme "Trio Tests" -destination "$DESTINATION" -parallel-testing-enabled NO 2>&1 | tee "$CM_BUILD_DIR/trio-stable-tests.log"
+    artifacts:
+      - trio-stable-build.log
+      - trio-stable-tests.log
