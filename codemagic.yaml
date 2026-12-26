@@ -1,0 +1,28 @@
+workflows:
+  trio-simulator:
+    name: Trio Simulator Test (Xcode 27)
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: 27.0
+    scripts:
+      - name: Inspect Xcode and initialize submodules
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          git submodule update --init --recursive
+          xcrun simctl list devices available
+      - name: Resolve packages
+        script: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies -workspace Trio.xcworkspace -scheme "Trio Tests" -onlyUsePackageVersionsFromResolvedFile
+      - name: Build and test on simulator only
+        script: |
+          set -euo pipefail
+          DESTINATION="platform=iOS Simulator,name=iPhone 17,OS=27.0"
+          xcodebuild build-for-testing -workspace Trio.xcworkspace -scheme "Trio Tests" -destination "$DESTINATION" -onlyUsePackageVersionsFromResolvedFile -disableAutomaticPackageResolution -skipPackagePluginValidation -skipMacroValidation CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" 2>&1 | tee trio-simulator-build.log
+          xcodebuild test-without-building -workspace Trio.xcworkspace -scheme "Trio Tests" -destination "$DESTINATION" -parallel-testing-enabled NO 2>&1 | tee trio-simulator-tests.log
+    artifacts:
+      - trio-simulator-build.log
+      - trio-simulator-tests.log
