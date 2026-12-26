@@ -78,7 +78,7 @@ workflows:
         script: |
           set -euo pipefail
           cd "$CM_BUILD_DIR/../trio-device"
-          xcodebuild -workspace Trio.xcworkspace -scheme Trio -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$HOME/Library/Developer/Xcode/TrioDeviceCheck" -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee "$CM_BUILD_DIR/trio-device-build.log"
+          xcodebuild -workspace Trio.xcworkspace -scheme Trio -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$HOME/Library/Developer/Xcode/TrioDeviceCheck" -skipPackagePluginValidation -skipMacroValidation -enableThreadSanitizer NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee "$CM_BUILD_DIR/trio-device-build.log"
       - name: Record unsigned build and entitlement configuration
         script: |
           set -euo pipefail
