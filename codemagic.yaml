@@ -88,3 +88,56 @@ workflows:
     artifacts:
       - trio-device-build.log
       - trio-device-entitlements.txt
+
+  trio-stable-unsigned-ipa:
+    name: Trio v1.1.0 - Unsigned IPA (offline test only)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 27.0
+      vars:
+        TRIO_BUILD_TEAM: TESTBUILD1
+    scripts:
+      - name: Fetch and verify pinned official release
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          git clone --branch v1.1.0 --depth 1 --recurse-submodules https://github.com/nightscout/Trio.git "$CM_BUILD_DIR/../trio-ipa-source"
+          cd "$CM_BUILD_DIR/../trio-ipa-source"
+          test "$(git rev-parse HEAD)" = "3491b2b12894cabc5701f9b036be00e25c685485"
+          git submodule status --recursive
+          test -f Trio/Resources/Trio.entitlements
+          plutil -lint Trio/Resources/Trio.entitlements
+      - name: Compile physical iPhone app without signing
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR/../trio-ipa-source"
+          xcodebuild -workspace Trio.xcworkspace -scheme Trio -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$CM_BUILD_DIR/../trio-ipa-dd" -skipPackagePluginValidation -skipMacroValidation -enableThreadSanitizer NO ENABLE_THREAD_SANITIZER=NO DEVELOPER_TEAM="$TRIO_BUILD_TEAM" DEVELOPMENT_TEAM="$TRIO_BUILD_TEAM" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee "$CM_BUILD_DIR/trio-ipa-build.log"
+      - name: Verify and package complete unsigned app
+        script: |
+          set -euo pipefail
+          app="$CM_BUILD_DIR/../trio-ipa-dd/Build/Products/Release-iphoneos/Trio.app"
+          test -d "$app"
+          test -f "$app/Info.plist"
+          executable="$(plutil -extract CFBundleExecutable raw -o - "$app/Info.plist")"
+          version="$(plutil -extract CFBundleShortVersionString raw -o - "$app/Info.plist")"
+          test "$version" = "1.1.0"
+          test -f "$app/$executable"
+          lipo -archs "$app/$executable" | grep -qw arm64
+          mkdir -p "$CM_BUILD_DIR/../trio-ipa-package/Payload" "$CM_BUILD_DIR/trio-ipa-output"
+          ditto "$app" "$CM_BUILD_DIR/../trio-ipa-package/Payload/Trio.app"
+          ipa="$CM_BUILD_DIR/trio-ipa-output/Trio-$version-unsigned-OFFLINE.ipa"
+          (cd "$CM_BUILD_DIR/../trio-ipa-package" && zip -qry "$ipa" Payload)
+          unzip -tq "$ipa"
+          {
+            echo "Official source: 3491b2b12894cabc5701f9b036be00e25c685485"
+            echo "Unsigned packaging only. No signing, capabilities removal, or test-failure bypass."
+            echo "The neutral build team is not an Apple provisioning identity: $TRIO_BUILD_TEAM"
+            echo "Not installable as-is. Outstanding simulator test failures remain unresolved."
+            echo "For offline inspection only; not validated for insulin delivery."
+            shasum -a 256 "$ipa"
+          } | tee "$CM_BUILD_DIR/trio-ipa-output/build-info.txt"
+    artifacts:
+      - trio-ipa-build.log
+      - trio-ipa-output/*.ipa
+      - trio-ipa-output/build-info.txt
